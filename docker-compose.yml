@@ -1,0 +1,85 @@
+networks:
+  mysql-binlog-network:
+    name: mysql-binlog-network
+    driver: bridge
+
+volumes:
+  mysql_master-binlog:
+    name: mysql_master-binlog
+    driver: local
+  mysql_slave-binlog:
+    name: mysql_slave-binlog
+    driver: local
+
+services:
+  mysql-master:
+    image: mysql:5.7
+    container_name: mysql-master
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+    command: >
+      --server-id=1
+      --log-bin=mysql-bin
+      --gtid-mode=ON
+      --enforce-gtid-consistency=ON
+      --log-slave-updates=ON
+      --binlog-format=ROW
+    ports:
+      - "3310:3306"
+    volumes:
+      - mysql_master-binlog:/var/lib/mysql
+      - ./docker/mysql/master-init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - mysql-binlog-network
+
+  mysql-slave:
+    image: mysql:5.7
+    container_name: mysql-slave
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+    command: >
+      --server-id=2
+      --relay-log=relay-bin
+      --read-only=1
+      --log-bin=mysql-bin
+      --gtid-mode=ON
+      --enforce-gtid-consistency=ON
+      --log-slave-updates=ON
+      --binlog-format=ROW
+    ports:
+      - "3311:3306"
+    depends_on:
+      - mysql-master
+    volumes:
+      - mysql_slave-binlog:/var/lib/mysql
+      - ./docker/mysql/slave-init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - mysql-binlog-network
+
+  go-cli:
+    build:
+      dockerfile: ./docker/go.Dockerfile
+      target: cli
+      context: ./
+    command: ["sh", "-c", "while true; do echo 'Running...'; sleep 3600; done"]
+    volumes:
+      - ./go-src:/app
+      - mysql_master-binlog:/var/lib/mysql/master:ro
+      - mysql_slave-binlog:/var/lib/mysql/slave:ro
+    ports:
+      - 4005:4000  # debugger port
+    depends_on:
+      - mysql-master
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - mysql-binlog-network
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
